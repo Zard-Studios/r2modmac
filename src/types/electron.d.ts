@@ -227,6 +227,8 @@ export interface IElectronAPI {
     setGamePath: (gameIdentifier: string, path: string, platform?: 'windows' | 'mac') => Promise<void>;
     getInstalledGames: (identifiers: string[]) => Promise<InstalledGame[]>;
     getSteamSetupStatus: () => Promise<SteamSetupStatus>;
+    /** Whether Play runs this Windows game through NotProton, which r2modmac sets up by itself. */
+    gameRunsThroughNotProton: (gamePath: string) => Promise<boolean>;
     openGameFolder: (gameIdentifier: string, platform?: 'windows' | 'mac') => Promise<void>;
     removeMod: (profileId: string, modName: string) => Promise<void>;
     toggleMod: (profileId: string, modName: string, enabled: boolean, gameIdentifier?: string, platform?: 'windows' | 'mac') => Promise<void>;

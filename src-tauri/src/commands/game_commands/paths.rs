@@ -669,6 +669,13 @@ fn listed_library_paths(steam_root: &std::path::Path) -> Vec<std::path::PathBuf>
     paths
 }
 
+/// Whether Play runs this Windows game through NotProton, which r2modmac sets
+/// up by itself, so the Wine setup guide does not apply.
+#[command]
+pub async fn game_runs_through_notproton(app: AppHandle, game_path: String) -> bool {
+    windows_game_runs_through_notproton(&app, std::path::Path::new(&game_path))
+}
+
 #[command]
 pub async fn get_steam_setup_status(app: AppHandle) -> Result<SteamSetupStatus, String> {
     let native_root = native_macos_steam_root();

@@ -588,6 +588,7 @@ pub fn run() {
             commands::game_commands::paths::get_game_source,
             commands::game_commands::paths::get_installed_games,
             commands::game_commands::paths::get_steam_setup_status,
+            commands::game_commands::paths::game_runs_through_notproton,
             commands::game_commands::paths::set_game_path,
             commands::game_commands::paths::open_game_folder,
             commands::game_commands::paths::find_game_executable,

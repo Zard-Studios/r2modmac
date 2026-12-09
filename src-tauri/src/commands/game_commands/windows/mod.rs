@@ -921,6 +921,40 @@ fn prefers_macos_steam(app: &AppHandle) -> bool {
     load_settings_impl(app).windows_games_steam.as_deref() == Some("macos")
 }
 
+/// The NotProton game the macOS client runs, when Play goes through it.
+///
+/// The macOS client may own a Windows build too. A library both clients list
+/// belongs to whichever the user picked in Preferences; without a pick the
+/// bottle's Steam goes first.
+#[cfg(target_os = "macos")]
+fn notproton_game_for_plan(
+    app: &AppHandle,
+    plan: &WindowsLaunchPlan,
+    game_path: &std::path::Path,
+) -> Option<NotProtonGame> {
+    if plan_has_windows_steam_client(plan) && !prefers_macos_steam(app) {
+        return None;
+    }
+    notproton_game_for_path(game_path)
+}
+
+/// Whether Play runs the Windows game at `game_path` through NotProton.
+pub(crate) fn windows_game_runs_through_notproton(
+    app: &AppHandle,
+    game_path: &std::path::Path,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let plan = plan_windows_launch(&get_steam_roots_for_platform(app, true), game_path);
+        notproton_game_for_plan(app, &plan, game_path).is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, game_path);
+        false
+    }
+}
+
 pub(crate) fn launch_windows_game(
     app: &AppHandle,
     game_path: &std::path::Path,
@@ -936,12 +970,9 @@ pub(crate) fn launch_windows_game(
 
     let plan = plan_windows_launch(&steam_roots, game_path);
 
-    // The macOS client may own the game too: a Windows build it runs through
-    // NotProton. A library both clients list belongs to whichever the user
-    // picked in Preferences; without a pick the bottle's Steam goes first.
     #[cfg(target_os = "macos")]
-    if !plan_has_windows_steam_client(&plan) || prefers_macos_steam(app) {
-        if let Some(game) = notproton_game_for_path(game_path) {
+    {
+        if let Some(game) = notproton_game_for_plan(app, &plan, game_path) {
             log::info!(
                 "[launch_windows_game] {:?} is app {} of the macOS Steam client, run through NotProton",
                 game_path,

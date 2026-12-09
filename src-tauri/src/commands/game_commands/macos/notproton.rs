@@ -162,6 +162,129 @@ pub(crate) fn prepare_notproton_prefix(
     Ok(())
 }
 
+/// The Steam launch options `existing`, made to also hand Wine `overrides`
+/// (`winhttp=n,b;…`), or `None` when they already do.
+///
+/// NotProton runs the options through a shell the way Linux Steam does, so a
+/// `WINEDLLOVERRIDES=…` ahead of `%command%` reaches Wine, and its own entries
+/// are added after it. Unlike the prefix registry, the option survives a launch
+/// started from Steam and a prefix NotProton rebuilds. What the user already
+/// wrote is kept: other variables, arguments, and their own choice for a DLL.
+pub(crate) fn launch_options_with_dll_overrides(existing: &str, overrides: &str) -> Option<String> {
+    const COMMAND: &str = "%command%";
+    let assignment =
+        regex::Regex::new(r#"(^|\s)WINEDLLOVERRIDES=("([^"]*)"|'([^']*)'|([^\s"']*))"#).unwrap();
+    let existing = existing.trim();
+    let before_command = existing.find(COMMAND).map(|at| &existing[..at]);
+    let found = before_command.and_then(|env| assignment.captures(env));
+    let current: Vec<&str> = found
+        .as_ref()
+        .and_then(|caps| caps.get(3).or(caps.get(4)).or(caps.get(5)))
+        .map(|value| value.as_str().split(';').filter(|e| !e.trim().is_empty()).collect())
+        .unwrap_or_default();
+    let dll_name = |entry: &str| {
+        entry
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .trim_end_matches(".dll")
+            .to_ascii_lowercase()
+    };
+    let missing: Vec<&str> = overrides
+        .split(';')
+        .filter(|entry| !entry.trim().is_empty())
+        .filter(|entry| !current.iter().any(|have| dll_name(have) == dll_name(entry)))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let value = current.iter().chain(missing.iter()).copied().collect::<Vec<_>>().join(";");
+    let variable = format!("WINEDLLOVERRIDES=\"{}\"", value);
+
+    Some(match (before_command, found) {
+        (Some(_), Some(caps)) => {
+            let whole = caps.get(0).unwrap();
+            let lead = caps.get(1).unwrap().as_str();
+            format!(
+                "{}{}{}{}",
+                &existing[..whole.start()],
+                lead,
+                variable,
+                &existing[whole.end()..]
+            )
+        }
+        (Some(_), None) => format!("{} {}", variable, existing),
+        // Plain arguments, which Steam puts after the game.
+        (None, _) if existing.is_empty() => format!("{} {}", variable, COMMAND),
+        (None, _) => format!("{} {} {}", variable, COMMAND, existing),
+    })
+}
+
+/// Writes [`launch_options_with_dll_overrides`] into every Steam account's
+/// `localconfig.vdf`. Steam rewrites that file when it quits, so a running
+/// Steam is closed first; the launch that follows opens it again. Returns
+/// whether anything was written.
+pub(crate) fn ensure_notproton_launch_option(
+    app: &AppHandle,
+    game: &NotProtonGame,
+    overrides: &str,
+) -> Result<bool, String> {
+    let steam_root = native_macos_steam_root()
+        .ok_or_else(|| "The macOS Steam client was not found".to_string())?;
+    let localconfigs = get_all_localconfig_paths(&steam_root);
+    let needs_change = |path: &std::path::Path| {
+        fs::read_to_string(path).ok().is_some_and(|text| {
+            let current = get_launch_options_for_app(&text, &game.app_id).unwrap_or_default();
+            launch_options_with_dll_overrides(&current, overrides).is_some()
+        })
+    };
+    if !localconfigs.iter().any(|path| needs_change(path)) {
+        return Ok(false);
+    }
+
+    #[cfg(target_os = "macos")]
+    if is_steam_app_running_on_macos() {
+        emit_steam_launch_options_restart_event(app);
+        quit_steam_if_running(std::slice::from_ref(&steam_root))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+
+    let mut written = false;
+    for path in &localconfigs {
+        // Read again: a Steam that just quit has rewritten the file.
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let current = get_launch_options_for_app(&text, &game.app_id).unwrap_or_default();
+        let Some(desired) = launch_options_with_dll_overrides(&current, overrides) else {
+            continue;
+        };
+        let (updated, _) = update_launch_options_in_localconfig(&text, &game.app_id, Some(&desired))?;
+        fs::write(path, &updated).map_err(|error| {
+            format!("Could not write the Steam launch options to {}: {}", path.display(), error)
+        })?;
+        let persisted = fs::read_to_string(path).unwrap_or_default();
+        if get_launch_options_for_app(&persisted, &game.app_id).as_deref() != Some(desired.as_str()) {
+            return Err(format!(
+                "Steam did not keep the launch options for app {} in {}",
+                game.app_id,
+                path.display()
+            ));
+        }
+        log::info!(
+            "[notproton] Steam launch options for app {} in {}: {:?} -> {:?}",
+            game.app_id,
+            path.display(),
+            current,
+            desired
+        );
+        written = true;
+    }
+    Ok(written)
+}
+
 /// A host path as the game reads it. The prefix's own drives are used when it
 /// has them; a Proton-style prefix always maps `Z:` to `/`.
 fn notproton_wine_path(prefix: &std::path::Path, path: &std::path::Path) -> String {
@@ -229,6 +352,13 @@ pub(crate) fn launch_notproton_game(
 
     let overrides = notproton_dll_overrides(game_path, shimloader);
     prepare_notproton_prefix(game, overrides.as_deref())?;
+    if let Some(overrides) = overrides.as_deref() {
+        // The prefix already has them, so a failure here only costs a launch
+        // started from Steam instead of from r2modmac.
+        if let Err(error) = ensure_notproton_launch_option(app, game, overrides) {
+            log::warn!("[notproton] Could not set the Steam launch options: {}", error);
+        }
+    }
     let arguments = notproton_game_arguments(game, game_path, shimloader, enable_return_of_modding);
     log::info!(
         "[notproton] Launching app {} from {} overrides={:?} arguments={:?}",
@@ -651,5 +781,59 @@ mod real_install_tests {
             notproton_wine_path(&game.prefix(), &game_path)
         );
         assert!(game.prefix().join("user.reg").is_file());
+    }
+
+    #[test]
+    fn launch_options_get_the_overrides_and_keep_what_the_user_wrote() {
+        let merge = launch_options_with_dll_overrides;
+        let w = "winhttp=n,b";
+        assert_eq!(merge("", w).as_deref(), Some(r#"WINEDLLOVERRIDES="winhttp=n,b" %command%"#));
+        assert_eq!(
+            merge("-novid -windowed", w).as_deref(),
+            Some(r#"WINEDLLOVERRIDES="winhttp=n,b" %command% -novid -windowed"#)
+        );
+        assert_eq!(
+            merge("DXMT_HUD=1 %command% -novid", w).as_deref(),
+            Some(r#"WINEDLLOVERRIDES="winhttp=n,b" DXMT_HUD=1 %command% -novid"#)
+        );
+        assert_eq!(
+            merge(r#"WINEDLLOVERRIDES="d3d11=n" %command%"#, w).as_deref(),
+            Some(r#"WINEDLLOVERRIDES="d3d11=n;winhttp=n,b" %command%"#)
+        );
+        assert_eq!(
+            merge("FOO=1 WINEDLLOVERRIDES=d3d11=n %command%", w).as_deref(),
+            Some(r#"FOO=1 WINEDLLOVERRIDES="d3d11=n;winhttp=n,b" %command%"#)
+        );
+        assert_eq!(
+            merge("WINEDLLOVERRIDES='d3d11=n' %command%", "winhttp=n,b;dwmapi=n,b").as_deref(),
+            Some(r#"WINEDLLOVERRIDES="d3d11=n;winhttp=n,b;dwmapi=n,b" %command%"#)
+        );
+    }
+
+    #[test]
+    fn launch_options_that_already_have_the_overrides_stay_as_they_are() {
+        let merge = launch_options_with_dll_overrides;
+        assert_eq!(merge(r#"WINEDLLOVERRIDES="winhttp=n,b" %command%"#, "winhttp=n,b"), None);
+        // The issue's spelling, with .dll, names the same DLL.
+        assert_eq!(merge(r#"WINEDLLOVERRIDES="winhttp.dll=n,b" %command%"#, "winhttp=n,b"), None);
+        // The user's own choice for that DLL wins.
+        assert_eq!(merge("WINEDLLOVERRIDES=winhttp=b %command%", "winhttp=n,b"), None);
+        // A variable after %command% is a game argument, not an override.
+        assert_eq!(
+            merge("%command% WINEDLLOVERRIDES=winhttp=n,b", "winhttp=n,b").as_deref(),
+            Some(r#"WINEDLLOVERRIDES="winhttp=n,b" %command% WINEDLLOVERRIDES=winhttp=n,b"#)
+        );
+    }
+
+    #[test]
+    fn launch_options_are_written_and_round_trip_through_localconfig() {
+        let localconfig = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"3241660\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-novid\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        let current = get_launch_options_for_app(localconfig, "3241660").unwrap();
+        let desired = launch_options_with_dll_overrides(&current, "winhttp=n,b").unwrap();
+        let (updated, _) =
+            update_launch_options_in_localconfig(localconfig, "3241660", Some(&desired)).unwrap();
+        assert_eq!(get_launch_options_for_app(&updated, "3241660").as_deref(), Some(desired.as_str()));
+        assert!(updated.contains(r#"WINEDLLOVERRIDES=\"winhttp=n,b\" %command% -novid"#));
+        assert_eq!(launch_options_with_dll_overrides(&desired, "winhttp=n,b"), None);
     }
 }

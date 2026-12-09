@@ -733,9 +733,12 @@ export function useGameSync({
 
             const syncedProfile = useProfileStore.getState().profiles.find(p => p.id === activeProfileId);
             // The guide covers running a Windows game through a compatibility
-            // layer, which never applies when the host is Windows itself.
+            // layer, which never applies when the host is Windows itself. A
+            // game NotProton runs needs no setup: r2modmac writes the DLL
+            // override into its prefix and its Steam launch options.
             if (syncedProfile?.platform !== 'mac' && gamePath && !runningOnWindows()) {
-                setShowCrossOverGuide(true);
+                const notProton = await window.ipcRenderer.gameRunsThroughNotProton(gamePath).catch(() => false);
+                if (!notProton) setShowCrossOverGuide(true);
             }
 
             return true;

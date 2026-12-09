@@ -181,6 +181,7 @@ export const tauriAPI: IElectronAPI = {
     setGamePath: async (gameIdentifier, path, platform?) => invoke('set_game_path', { gameIdentifier, path, platform }),
     getInstalledGames: async (identifiers) => invoke<InstalledGame[]>('get_installed_games', { identifiers }),
     getSteamSetupStatus: async () => invoke('get_steam_setup_status'),
+    gameRunsThroughNotProton: async (gamePath: string) => invoke<boolean>('game_runs_through_notproton', { gamePath }),
     openGameFolder: async (gameIdentifier, platform?) => invoke('open_game_folder', { gameIdentifier, platform }),
     removeMod: async (profileId: string, modName: string) => {
         await invoke('remove_mod', { profileId, modName });
