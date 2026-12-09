@@ -3597,6 +3597,29 @@ function App() {
     </>;
   }
 
+  // Preferences resets its form whenever this object changes, so it must keep
+  // its identity across renders: a fresh literal each time closed the theme
+  // editor (and dropped unsaved toggles) as soon as anything re-rendered App.
+  const preferences = useMemo(() => ({
+    legacy_install_mode: legacyInstallMode,
+    ask_version_before_install: askVersionBeforeInstall,
+    install_in_parallel: installInParallel,
+    confirm_before_apply_to_game: confirmBeforeApplyToGame,
+    manage_dependencies_on_toggle: manageDependenciesOnToggle,
+    write_debug_logs_to_game: writeDebugLogsToGame,
+    verbose_logging: verboseLogging,
+    default_mod_view_mode: defaultModViewMode,
+    show_deprecated_warnings: showDeprecatedWarnings,
+    stream_mode: streamMode,
+    default_game: defaultGame,
+    default_profile: defaultProfile,
+    keybinds: overridesFromKeybinds(activeKeybinds),
+  }), [
+    legacyInstallMode, askVersionBeforeInstall, installInParallel, confirmBeforeApplyToGame,
+    manageDependenciesOnToggle, writeDebugLogsToGame, verboseLogging, defaultModViewMode,
+    showDeprecatedWarnings, streamMode, defaultGame, defaultProfile, activeKeybinds,
+  ]);
+
   // WRAPPER
   return (
     <div className="r2-app-backdrop h-screen w-screen flex flex-col bg-gray-900 overflow-hidden">
@@ -3803,21 +3826,7 @@ function App() {
           setPreferencesPanel('game-locations');
           setShowPreferences(true);
         }}
-        preferences={{
-          legacy_install_mode: legacyInstallMode,
-          ask_version_before_install: askVersionBeforeInstall,
-          install_in_parallel: installInParallel,
-          confirm_before_apply_to_game: confirmBeforeApplyToGame,
-          manage_dependencies_on_toggle: manageDependenciesOnToggle,
-          write_debug_logs_to_game: writeDebugLogsToGame,
-          verbose_logging: verboseLogging,
-          default_mod_view_mode: defaultModViewMode,
-          show_deprecated_warnings: showDeprecatedWarnings,
-          stream_mode: streamMode,
-          default_game: defaultGame,
-          default_profile: defaultProfile,
-          keybinds: overridesFromKeybinds(activeKeybinds),
-        }}
+        preferences={preferences}
         communities={communities}
         communityImages={communityImages}
         communityPlatforms={communityPlatforms}

@@ -214,8 +214,12 @@ export default function PreferencesModal({
             setDefaultGame(settings.default_game ?? null);
             setDefaultProfile(settings.default_profile ?? null);
             setKeybinds(resolveKeybinds(settings.keybinds));
-            setShowThemeEditor(initialPanel === 'theme');
-            setShowKeybinds(initialPanel === 'keybinds');
+            // Sub-panels follow the opening of Preferences, not every change of
+            // its settings: reopening them here closed an open theme editor.
+            if (isOpen !== prevIsOpen) {
+                setShowThemeEditor(initialPanel === 'theme');
+                setShowKeybinds(initialPanel === 'keybinds');
+            }
         } else {
             setIsVisible(false);
         }
