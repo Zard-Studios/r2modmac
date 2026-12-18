@@ -279,8 +279,9 @@ mod profile_path_translation_tests {
 
         // Any mapped drive is a valid answer for a path inside the bottle, so
         // this only asks for a drive-letter path, not for a particular letter.
+        // The drive's own root is just `C:`, so it may be as short as two bytes.
         let inside = map_native_path_to_wine_path(&prefix, &prefix.join("drive_c")).unwrap();
-        assert!(inside.len() > 2 && inside.as_bytes()[1] == b':', "{inside}");
+        assert!(inside.len() >= 2 && inside.as_bytes()[1] == b':', "{inside}");
 
         fs::remove_dir_all(root).unwrap();
     }
